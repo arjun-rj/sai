@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Voice Assistant</title>
+    <style>
+      body{font-family: Arial,Helvetica,sans-serif;max-width:640px;margin:40px auto}
+      input{width:60%;padding:8px;margin-right:8px}
+      .mic-btn{font-size:20px;padding:8px 12px;border-radius:6px;border:1px solid #ccc;background:#fff;cursor:pointer}
+      .mic-btn.listening{background:#d9534f;color:#fff;border-color:#d9534f}
+      .mic-btn.muted{background:#777;color:#fff;border-color:#666}
+      .mic-indicator{display:inline-block;width:10px;height:10px;border-radius:50%;background:#bbb;margin-left:8px;vertical-align:middle}
+      .mic-indicator.on{background:#4caf50;box-shadow:0 0 6px rgba(76,175,80,0.7)}
+      .transcript{margin-top:12px;padding:8px;border:1px dashed #eee;background:#fafafa;min-height:28px}
+    </style>
+  </head>
+  <body>
+    <h1>Voice Assistant</h1>
+    <p>Type a command (e.g., "open google", "play youtube", "what is the time")</p>
+    <div>
+      <input id="cmd" placeholder="Say something..." />
+      <button id="send">Send</button>
+      <button id="listen" class="mic-btn" aria-pressed="false">🎤</button>
+      <button id="mute" class="mic-btn" aria-pressed="false">Mute</button>
+      <span id="mic-ind" class="mic-indicator" title="microphone status"></span>
+    </div>
+    <div class="transcript" id="transcript">Transcript will appear here while listening.</div>
+    <p id="out"></p>
+
+    <script>
+      document.getElementById('send').addEventListener('click', async ()=>{
+        const text = document.getElementById('cmd').value;
+        const res = await fetch('/command', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({text})
+        });
+        const data = await res.json();
+        document.getElementById('out').textContent = data.response || 'No response';
+      });
+
+      // Web Speech API: browser-based microphone capture with live transcript
+      const listenBtn = document.getElementById('listen');
+      const muteBtn = document.getElementById('mute');
+      const micInd = document.getElementById('mic-ind');
+      const transcriptEl = document.getElementById('transcript');
+      let recognizing = false;
+      let muted = false;
+      let recognition = null;
+
+      muteBtn.addEventListener('click', ()=>{
+        muted = !muted;
+        muteBtn.textContent = muted ? 'Muted' : 'Mute';
+        muteBtn.classList.toggle('muted', muted);
+        muteBtn.setAttribute('aria-pressed', String(muted));
+        if (muted && recognizing && recognition) {
+          recognition.stop();
+        }
+      });
+
+      if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        recognition = new SpeechRecognition();
+        recognition.lang = 'en-US';
+        recognition.interimResults = true;
+
+        recognition.onresult = (event) => {
+          let interim = '';
+          let final = '';
+          for (let i = event.resultIndex; i < event.results.length; ++i) {
+            const res = event.results[i];
+            if (res.isFinal) final += res[0].transcript;
+            else interim += res[0].transcript;
+          }
+          const shown = (final + ' ' + interim).trim();
+          transcriptEl.textContent = shown || 'Listening...';
+          if (final && !muted) {
+            document.getElementById('cmd').value = final;
+            // send final transcript to server
+            fetch('/command', {
+              method: 'POST',
+              headers: {'Content-Type':'application/json'},
+              body: JSON.stringify({text: final})
+            }).then(r=>r.json()).then(data=>{
+              document.getElementById('out').textContent = data.response || 'No response';
+            }).catch(()=>{});
+          }
+        };
+
+        recognition.onstart = () => {
+          recognizing = true;
+          listenBtn.classList.add('listening');
+          listenBtn.setAttribute('aria-pressed','true');
+          micInd.classList.add('on');
+        };
+
+        recognition.onend = () => {
+          recognizing = false;
+          listenBtn.classList.remove('listening');
+          listenBtn.setAttribute('aria-pressed','false');
+          micInd.classList.remove('on');
+        };
+
+        listenBtn.addEventListener('click', () => {
+          if (muted) {
+            transcriptEl.textContent = 'Microphone is muted';
+            return;
+          }
+          if (recognizing) {
+            recognition.stop();
+            return;
+          }
+          transcriptEl.textContent = 'Listening...';
+          recognition.start();
+        });
+      } else {
+        listenBtn.disabled = true;
+        listenBtn.textContent = 'Voice not supported';
+        muteBtn.disabled = true;
+      }
+    </script>
+  </body>
+</html>
